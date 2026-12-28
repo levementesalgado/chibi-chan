@@ -10,21 +10,25 @@ exportando no formato que o runtime Rust carrega.
 3. Em Settings, escolha Accelerator GPU T4 x2 e ligue Internet.
 4. Rode todas as células. O notebook clona o repositório, gera o *corpus sintético de
    conversa/anime/moe + reforço CC0* (`train/scripts/make_chat_corpus.py`), treina o
-   tokenizer, tokeniza e treina o preset `large` (~96–100M params).
+   tokenizer, tokeniza e treina o preset `large` (~96M params) nas **2 GPUs T4 com
+   DDP** via `torchrun --standalone --nproc_per_node=2`.
    - A célula de instalação usa `kaggle/requirements.txt` (sem `torch`): o Kaggle já vem
      com PyTorch CUDA; o `train/requirements.txt` aponta para o índice CPU e desligaria a
      GPU.
-   - O treino usa 1 GPU (não há DDP); a segunda T4 fica ociosa.
-   - `--batch-size 8 --grad-accum 8 --grad-checkpointing` cabe na T4 (16 GB).
+   - O treino usa as 2 GPUs (DDP/NCCL); `--batch-size 8 --grad-accum 8` é **por GPU**,
+     então o batch efetivo global é 128 sequências por step (262M tokens em 4000 steps).
+   - `--grad-checkpointing` mantém o consumo dentro dos 15 GB de cada T4.
 5. Checkpoint retomável fica em `/kaggle/working/chibi-conversa/checkpoint.pt` (modelo +
    otimizador + scaler + passo). Na mesma sessão, rodar de novo retoma do passo salvo; se
    a sessão morrer, suba o zip/checkpoint salvo como input antes de retomar.
 6. No fim, baixe `chibi-conversa.zip`. Dentro vai **o diretório pronto para o runtime**:
    `model.safetensors`, `config.json`, `tokenizer.json`, `checkpoint.pt`,
    `train_meta.json`.
-7. Sessão de GPU do Kaggle tem limite (~9–12 h). 8000 steps do `large` (262M tokens ≈
-   20 épocas do corpus de 12,9M) devem levar ~3 h em T4; comece com `--steps 2000` se
-   quiser validar rápido e use `--save-every 500`.
+7. Sessão de GPU do Kaggle tem limite (~9–12 h). 4000 steps globais do `large`
+   (262M tokens ≈ 20 épocas do corpus de 12,9M) devem levar ~3 h nas 2 T4; comece com
+   `--steps 1000` se quiser validar rápido e use `--save-every 500`.
+   Sem torchrun o script também roda em 1 GPU, mas aí dobre `--steps` para ver o mesmo
+   total de tokens (e o tempo dobra).
 
 ## Presets
 
