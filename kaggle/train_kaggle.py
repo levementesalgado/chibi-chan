@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Treino conversa.nucleo no Kaggle T4, retomavel, export safetensors."""
+from __future__ import annotations
+import argparse, json, math, os, sys, time
+from pathlib import Path
+import numpy as np
+import torch
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "train" / "src"))
+from chibi.model import ChibiLM, ModelConfig  # noqa: E402
+
+PRESETS = {
+    "poc": dict(dim=384, n_layers=8, n_heads=6, n_kv_heads=2, ffn_dim=1024, max_seq_len=512),
+    "mid": dict(dim=512, n_layers=12, n_heads=8, n_kv_heads=2, ffn_dim=1536, max_seq_len=512),
+    "large": dict(dim=768, n_layers=14, n_heads=12, n_kv_heads=2, ffn_dim=2048, max_seq_len=512),
+    "nucleo300": dict(dim=1024, n_layers=20, n_heads=16, n_kv_heads=4, ffn_dim=2816, max_seq_len=512),
+}
+
+def batch(data, bs, seq, dev, rng):
+    starts = rng.integers(0, len(data) - seq - 1, size=bs)
+    x = np.stack([data[s:s+seq] for s in starts]).astype(np.int64)
+    y = np.stack([data[s+1:s+seq+1] for s in starts]).astype(np.int64)
+    return torch.from_numpy(x).to(dev, non_blocking=True), torch.from_numpy(y).to(dev, non_blocking=True)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--preset", choices=PRESETS, default="large")
+    ap.add_argument("--steps", type=int, default=8000)
+    ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--grad-accum", type=int, default=4)
+    ap.add_argument("--lr", type=float, default=6e-4)
+    ap.add_argument("--out", type=Path, default=Path("/kaggle/working/chibi-conversa"))
+    ap.add_argument("--save-every", type=int, default=500)
+    ap.add_argument("--seed", type=int, default=1337)
+    args = ap.parse_args()
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    print("device", dev, torch.cuda.get_device_name(0) if dev == "cuda" else "")
+    meta = json.loads((REPO / "artifacts/data/tokens_meta.json").read_text())
+    data = np.memmap(REPO / "artifacts/data/tokens.bin", dtype=np.dtype(meta["dtype"]), mode="r")
+    cfg = ModelConfig(vocab_size=int(meta.get("vocab_size", 16384)), **PRESETS[args.preset])
+    model = ChibiLM(cfg).to(dev)
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.1, betas=(0.9, 0.95), fused=(dev == "cuda"))
+    scaler = torch.amp.GradScaler("cuda", enabled=(dev == "cuda"))
+    start = 0
+    args.out.mkdir(parents=True, exist_ok=True)
+    ckpt_path = args.out / "checkpoint.pt"
+    if ckpt_path.exists():
+        ck = torch.load(ckpt_path, map_location=dev)
+        model.load_state_dict(ck["model"]); opt.load_state_dict(ck["optimizer"]); start = int(ck["step"])
+        print("retomado step", start)
+    rng = np.random.default_rng(args.seed + start)
+    print("preset", args.preset, "params", model.num_params(), "tokens", len(data))
+    model.train(); t0 = time.time(); losses = []
+    for step in range(start, args.steps):
+        warm = 200
+        lr = args.lr * (step + 1) / warm if step < warm else args.lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, args.steps - warm))))
+        for g in opt.param_groups: g["lr"] = lr
+        opt.zero_grad(set_to_none=True); acc = 0.0
+        for _ in range(args.grad_accum):
+            x, y = batch(data, args.batch_size, cfg.max_seq_len, dev, rng)
+            with torch.autocast("cuda", dtype=torch.float16, enabled=(dev == "cuda")):
+                _, loss = model(x, y)
+            scaler.scale(loss / args.grad_accum).backward(); acc += loss.item() / args.grad_accum
+        scaler.unscale_(opt); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        scaler.step(opt); scaler.update(); losses.append(acc)
+        if step % 20 == 0 or step == args.steps - 1:
+            print(f"step {step}/{args.steps} loss {acc:.4f} lr {lr:.2e} {time.time()-t0:.0f}s", flush=True)
+        if (step + 1) % args.save_every == 0 or step == args.steps - 1:
+            torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "config": cfg.to_dict(), "step": step + 1, "preset": args.preset, "loss": acc}, ckpt_path)
+            print("checkpoint", ckpt_path, flush=True)
+    try:
+        from safetensors.torch import save_file
+        save_file({k: v.detach().cpu().contiguous() for k, v in model.state_dict().items()}, str(args.out / "conversa-nucleo.safetensors"), metadata={"preset": args.preset, "config": json.dumps(cfg.to_dict())})
+        print("safetensors", args.out / "conversa-nucleo.safetensors")
+    except Exception as e:
+        print("safetensors falhou", e)
+    (args.out / "train_meta.json").write_text(json.dumps({"preset": args.preset, "params": model.num_params(), "steps": args.steps, "last_loss": losses[-1] if losses else None, "seconds": round(time.time()-t0, 1)}, indent=2))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
