@@ -27,10 +27,10 @@ risadinhas aplicado por fora). Sem Wikipedia/Carolina nem scraping:
 .venv/bin/python train/scripts/make_chat_corpus.py --examples 150000
 .venv/bin/python train/scripts/train_tokenizer.py --vocab 16384 --corpus data/processed/chat_corpus.txt
 .venv/bin/python train/scripts/tokenize_corpus.py --corpus data/processed/chat_corpus.txt
-.venv/bin/python train/scripts/train_lm.py --preset poc --steps 2500 --batch-size 2 \
-  --max-seq-len 128 --out artifacts/chat_poc
-.venv/bin/python train/scripts/export_model.py artifacts/chat_poc/checkpoint.pt --out artifacts/chat_poc
-bash ui/run.sh artifacts/chat_poc
+.venv/bin/python train/scripts/train_lm.py --preset poc --steps 1800 --batch-size 2 \
+  --max-seq-len 128 --out artifacts/chat_poc_v2
+.venv/bin/python train/scripts/export_model.py artifacts/chat_poc_v2/checkpoint.pt --out artifacts/chat_model
+bash ui/run.sh                                  # usa artifacts/chat_model automaticamente
 ```
 
 Formato de treino (uma conversa por linha, `eos` entre exemplos):

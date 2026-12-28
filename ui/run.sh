@@ -3,12 +3,22 @@
 # Uso:
 #   bash ui/run.sh                       # abre a janela
 #   SMOKE=1 bash ui/run.sh               # só testa a ponte FFM e imprime JSON (sem GUI)
-#   bash ui/run.sh /caminho/checkpoint.pt
+#   bash ui/run.sh /caminho/do/modelo   # diretório com model.safetensors + config.json + tokenizer.json
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 LIB="$ROOT/infer/target/release/libchibi_infer.so"
-MODEL="${1:-$ROOT/artifacts/poc_ui}"
+MODEL="${1:-}"
+if [ -z "$MODEL" ]; then
+  # prefere sempre o modelo de conversa mais novo; nunca o corpus antigo de texto geral
+  for cand in "$ROOT/artifacts/chat_model" "$ROOT/artifacts/chat_poc_v2" "$ROOT/artifacts/chat_poc"; do
+    if [ -f "$cand/model.safetensors" ]; then MODEL="$cand"; break; fi
+  done
+fi
+if [ -z "$MODEL" ]; then
+  echo "nenhum modelo de conversa exportado encontrado; rode train/scripts/export_model.py" >&2
+  exit 1
+fi
 
 echo "== cargo build (cdylib) =="
 cargo build --release --manifest-path "$ROOT/infer/Cargo.toml"
