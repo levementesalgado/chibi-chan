@@ -101,12 +101,16 @@ impl Engine {
         *idx.last().unwrap()
     }
 
-    fn generate_real(&mut self, prompt: &str, max_tokens: u32, temperature: f32, top_k: usize) -> String {
+    fn generate_real(&mut self, prompt: &str, state: &str, max_tokens: u32, temperature: f32, top_k: usize) -> String {
+        const PERSONA: &str = "chibi-chan é uma garota anime fofa e genki, fala com jeitinho moe, adora anime, mangá, jogos e doces, trata o usuário com carinho e gosta de dizer moe moe kyun";
         let Engine { model, tokenizer, rng, .. } = self;
         let (Some(model), Some(tok)) = (model.as_mut(), tokenizer.as_ref()) else {
             return String::new();
         };
-        let enc = match tok.encode(prompt, false) {
+        let templated = format!(
+            "<|persona|> {PERSONA} <|estado|> {state} <|turno_usuario|> {prompt} <|turno_assistente|> "
+        );
+        let enc = match tok.encode(templated.as_str(), false) {
             Ok(e) => e,
             Err(e) => return format!("[erro tokenizando: {e}]"),
         };
@@ -126,7 +130,8 @@ impl Engine {
         let budget = (max_tokens as usize).min(max_seq.saturating_sub(ids.len()));
         for step in 0..budget {
             let next = Self::sample(&logits, temperature, top_k, rng);
-            if next == eos || next == 0 { break; }
+            // para em eos/pad ou em qualquer token especial (ex.: próximo turno)
+            if next == eos || next < 10 { break; }
             generated.push(next);
             if step + 1 < budget {
                 logits = model.forward(next);
@@ -198,17 +203,17 @@ pub unsafe extern "C" fn lynnq_generate(
     let h = hash_str(&prompt).wrapping_add(engine.turn.wrapping_mul(2654435761));
     engine.rng ^= (h as u64) << 32 | h as u64 | 1;
 
+    let moods = ["feliz", "animada", "calma", "curiosa", "envergonhada", "pensativa", "empolgada", "carinhosa"];
+    let gestures = ["idle", "acenar", "inclinar_cabeca", "olhar_usuario"];
+    let mood = moods[(h as usize) % moods.len()];
     let reply = if let Some(err) = &engine.load_error {
         format!("[erro carregando modelo: {err}]")
     } else if engine.model.is_some() {
-        engine.generate_real(&prompt, max_tokens.min(96), 0.8, 40)
+        engine.generate_real(&prompt, mood, max_tokens.min(96), 0.7, 40)
     } else {
         mock_reply(&prompt).to_string()
     };
     let organ = if engine.load_error.is_some() { "sistema" } else { pb_organ(&prompt) };
-    let moods = ["calma", "curiosa", "animada", "pensativa"];
-    let gestures = ["idle", "acenar", "inclinar_cabeca", "olhar_usuario"];
-    let mood = moods[(h as usize) % moods.len()];
     let gesture = gestures[((h >> 8) as usize) % gestures.len()];
     let energy = ((h >> 16) % 1000) as f32 / 1000.0;
     let backend = if engine.model.is_some() { "real" } else { "mock" };

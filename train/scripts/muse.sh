@@ -2,7 +2,7 @@
 # Fluxo de execução na máquina remota (Muse: Linux x86_64, 4 cores AVX-512, 7,8 GiB).
 #
 # Uso:
-#   bash train/scripts/muse.sh setup          # cria .venv + baixa/prepara corpus + tokenizer + tokens
+#   bash train/scripts/muse.sh setup          # cria .venv + gera corpus de conversa + tokenizer + tokens
 #   bash train/scripts/muse.sh bench          # roda 20 steps de poc/mid/large e imprime tok/s
 #   bash train/scripts/muse.sh train --preset mid --steps 2000 --batch-size 2 --grad-accum 16 --grad-checkpointing --out artifacts/mid
 set -euo pipefail
@@ -22,12 +22,11 @@ setup() {
     echo "== instalando dependências (requirements.txt) =="
     "$VPY" -m pip install -r train/requirements.txt
   fi
-  if [ ! -f artifacts/tokenizer/tokenizer-16384.json ]; then
-    echo "== dados: Carolina (amostra) =="
-    "$VPY" train/scripts/fetch_carolina.py
-    "$VPY" train/scripts/prepare_corpus.py
-    "$VPY" train/scripts/train_tokenizer.py --vocab 16384
-    "$VPY" train/scripts/tokenize_corpus.py
+  if [ ! -f artifacts/data/tokens.bin ] || [ ! -f artifacts/tokenizer/tokenizer-16384.json ]; then
+    echo "== dados: corpus sintético de conversa/anime/moe =="
+    "$VPY" train/scripts/make_chat_corpus.py --examples "${CHAT_EXAMPLES:-150000}"
+    "$VPY" train/scripts/train_tokenizer.py --vocab 16384 --corpus data/processed/chat_corpus.txt
+    "$VPY" train/scripts/tokenize_corpus.py --corpus data/processed/chat_corpus.txt
   else
     echo "== dados/tokenizer já prontos =="
   fi

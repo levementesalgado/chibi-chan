@@ -37,9 +37,13 @@ def main() -> int:
     ap.add_argument("--vocab", type=int, default=16384)
     ap.add_argument("--sample-bytes", type=int, default=64_000_000)
     ap.add_argument("--min-frequency", type=int, default=2)
+    ap.add_argument("--corpus", type=Path, default=CORPUS)
+    ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = ap.parse_args()
-    if not CORPUS.exists():
-        print(f"corpus não encontrado: {CORPUS}", file=sys.stderr)
+    corpus = args.corpus
+    out_dir = args.out_dir
+    if not corpus.exists():
+        print(f"corpus não encontrado: {corpus}", file=sys.stderr)
         return 1
 
     tok = Tokenizer(models.BPE(unk_token="<unk>"))
@@ -52,11 +56,11 @@ def main() -> int:
         initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
         show_progress=True,
     )
-    tok.train([str(CORPUS)], trainer=trainer)
+    tok.train([str(corpus)], trainer=trainer)
     tok.post_processor = processors.ByteLevel(trim_offsets=False)
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    path = OUT_DIR / f"tokenizer-{args.vocab}.json"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"tokenizer-{args.vocab}.json"
     tok.save(str(path))
     meta = {
         "path": str(path.relative_to(REPO)),
@@ -64,9 +68,9 @@ def main() -> int:
         "vocab_size_actual": tok.get_vocab_size(),
         "special_tokens": SPECIAL_TOKENS,
         "model": "BPE ByteLevel",
-        "corpus": str(CORPUS.relative_to(REPO)),
+        "corpus": str(corpus.relative_to(REPO)) if corpus.is_relative_to(REPO) else str(corpus),
     }
-    (OUT_DIR / "tokenizer_meta.json").write_text(
+    (out_dir / "tokenizer_meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 

@@ -16,6 +16,32 @@ em Rust e controle de modelo Inochi2D.
 `controle.movimento`, `controle.sentimento`, `controle.entropia`, o roteador e a
 memória/RAG. No piso de 2 GB, 1 órgão de conversa ativo por turno.
 
+## Corpus de conversa sintético (sem dados de terceiros)
+
+O corpus principal agora é **puro diálogo sintético PT-BR** focado em conversa, anime e
+moe (`chibi-chan`), gerado de forma determinística pelo próprio repositório — sem
+Wikipedia/Carolina nem scraping:
+
+```bash
+.venv/bin/python train/scripts/make_chat_corpus.py --examples 150000
+.venv/bin/python train/scripts/train_tokenizer.py --vocab 16384 --corpus data/processed/chat_corpus.txt
+.venv/bin/python train/scripts/tokenize_corpus.py --corpus data/processed/chat_corpus.txt
+.venv/bin/python train/scripts/train_lm.py --preset poc --steps 2500 --batch-size 2 \
+  --max-seq-len 128 --out artifacts/chat_poc
+.venv/bin/python train/scripts/export_model.py artifacts/chat_poc/checkpoint.pt --out artifacts/chat_poc
+bash ui/run.sh artifacts/chat_poc
+```
+
+Formato de treino (uma conversa por linha, `eos` entre exemplos):
+
+```
+<|persona|> ... <|estado|> animada <|turno_usuario|> oi <|turno_assistente|> Oiii~! ...
+```
+
+O runtime Rust monta exatamente esse template ao receber a mensagem do usuário. A
+Carolina (`fetch_carolina.py`/`prepare_corpus.py`) continua no repo só como corpus
+opcional de texto geral.
+
 ## Estado atual
 
 Etapa 1 (prova de pipeline, **não** é o modelo real):
