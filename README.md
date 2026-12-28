@@ -1,0 +1,66 @@
+# chibi-chan
+
+Sistema de conversa e entretenimento com personalidade própria: modelos pequenos
+treinados do zero em português, cada um com uma especialidade, com inferência em Rust e
+controle de modelo Inochi2D.
+
+- Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+
+## Estado atual
+
+Etapa 1 (prova de pipeline, **não** é o modelo real):
+
+- [x] Estrutura de pastas do repo
+- [x] Amostra do corpus Carolina (13 shards, ~54 MB gz → 256k parágrafos, ~91 MB, ~21,3M tokens)
+- [x] Tokenizer BPE ByteLevel em PT, vocab 16.384, com tokens especiais reservados
+- [x] `ChibiLM`: decoder-only com RMSNorm, SwiGLU, RoPE, GQA, sliding window opcional, embeddings amarrados
+- [x] Tokenização do corpus e smoke test de treino em CPU (`smoke`, ~2,8M params)
+
+Ambiente de desenvolvimento: sem GPU, ~7,5 GB RAM, ~14 GB livres em `/home`.
+Treinar 300–500M de verdade aqui não é viável; o smoke serve para validar o pipeline.
+
+## Comandos
+
+```bash
+cd ~/repo/chibi-chan
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r train/requirements.txt
+
+# dados
+.venv/bin/python train/scripts/fetch_carolina.py
+.venv/bin/python train/scripts/prepare_corpus.py
+.venv/bin/python train/scripts/train_tokenizer.py --vocab 16384
+.venv/bin/python train/scripts/tokenize_corpus.py
+
+# smoke test de treino (~36 s)
+.venv/bin/python train/scripts/train_lm.py --preset smoke --steps 50 --out artifacts/smoke
+
+# presets: smoke 2,8M | tiny 8,6M | poc 18,9M | mid 44,6M | large 97,9M
+# ex. na máquina remota (4 cores AVX-512, 7,8 GiB):
+.venv/bin/python train/scripts/train_lm.py --preset mid --steps 2000 \
+  --batch-size 2 --grad-accum 16 --grad-checkpointing --out artifacts/mid
+```
+
+Artefatos gerados (fora do git): `data/raw/`, `data/processed/`, `artifacts/`.
+
+## Rodando na Muse (via GitHub)
+
+A Muse baixa o repositório e executa; `data/`, `artifacts/` e `.venv/` ficam fora do
+git. Na máquina remota:
+
+```bash
+bash train/scripts/muse.sh setup    # venv + corpus Carolina + tokenizer + tokens
+bash train/scripts/muse.sh bench    # 20 steps de poc/mid/large, mede tok/s
+bash train/scripts/muse.sh train --preset mid --steps 2000 \
+  --batch-size 2 --grad-accum 16 --grad-checkpointing --out artifacts/mid
+```
+
+Requisitos na Muse: Python >= 3.10, acesso à internet para baixar do Hugging Face, e
+disco livre (~1–2 GB para a amostra atual + checkpoints). Se a Muse não tiver internet,
+é preciso subir o corpus manualmente ou usar um espelho.
+
+## Próximos passos
+
+- Runtime Rust mínimo + formato de exportação de pesos.
+- Dados de conversa/persona em PT (reais com licença ou sintéticos).
+- Rede de segurança de eval (coerência, persona, sanidade) e depois especialistas de controle.
