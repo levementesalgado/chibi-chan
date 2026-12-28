@@ -45,16 +45,16 @@ opcional de texto geral.
 
 ## Estado atual
 
-Etapa 1 (prova de pipeline, **não** é o modelo real):
+Etapa 1 concluída (protótipo funcional):
 
-- [x] Estrutura de pastas do repo
-- [x] Amostra do corpus Carolina (13 shards, ~54 MB gz → 256k parágrafos, ~91 MB, ~21,3M tokens)
-- [x] Tokenizer BPE ByteLevel em PT, vocab 16.384, com tokens especiais reservados
+- [x] Corpus sintético de conversa/anime/moe em PT-BR + reforço CC0 (~155k exemplos, ~12,9M tokens)
+- [x] Tokenizer BPE ByteLevel próprio (16.384, tokens especiais de persona/estado/turno)
 - [x] `ChibiLM`: decoder-only com RMSNorm, SwiGLU, RoPE, GQA, sliding window opcional, embeddings amarrados
-- [x] Tokenização do corpus e smoke test de treino em CPU (`smoke`, ~2,8M params)
-
-Ambiente de desenvolvimento: sem GPU, ~7,5 GB RAM, ~14 GB livres em `/home`.
-Treinar 300–500M de verdade aqui não é viável; o smoke serve para validar o pipeline.
+- [x] Treino do preset `poc` (~18M) no corpus de conversa (`artifacts/chat_poc_v2`) e exportação para o runtime
+- [x] Inferência real em Rust (`infer/src/model.rs`: safetensors, tokenizer, KV cache, top-k/temperatura)
+- [x] Ponte Java↔Rust via Panama/FFM e UI Swing (Metal padrão) com painel de estados
+- [x] Pacote Kaggle atualizado (corpus de conversa + export `model.safetensors`/`config.json`/`tokenizer.json`)
+- [ ] Mais steps/qualidade de conversa, avaliação de persona/sanidade, especialistas de controle e memória RAG
 
 ## Comandos
 
@@ -63,17 +63,17 @@ cd ~/repo/chibi-chan
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r train/requirements.txt
 
-# dados
-.venv/bin/python train/scripts/fetch_carolina.py
-.venv/bin/python train/scripts/prepare_corpus.py
-.venv/bin/python train/scripts/train_tokenizer.py --vocab 16384
-.venv/bin/python train/scripts/tokenize_corpus.py
+# corpus de conversa + tokenizer + tokens
+.venv/bin/python train/scripts/make_chat_corpus.py --examples 150000
+.venv/bin/python train/scripts/train_tokenizer.py --vocab 16384 --corpus data/processed/chat_corpus.txt
+.venv/bin/python train/scripts/tokenize_corpus.py --corpus data/processed/chat_corpus.txt
 
-# smoke test de treino (~36 s)
-.venv/bin/python train/scripts/train_lm.py --preset smoke --steps 50 --out artifacts/smoke
+# treino no presets: smoke | tiny | poc | mid | large
+.venv/bin/python train/scripts/train_lm.py --preset poc --steps 1800 --batch-size 2 \
+  --max-seq-len 128 --out artifacts/chat_poc_v2
+.venv/bin/python train/scripts/export_model.py artifacts/chat_poc_v2/checkpoint.pt --out artifacts/chat_model
 
-# presets: smoke 2,8M | tiny 8,6M | poc 18,9M | mid 44,6M | large 97,9M
-# ex. na máquina remota (4 cores AVX-512, 7,8 GiB):
+# a máquina remota (4 cores AVX-512, 7,8 GiB):
 .venv/bin/python train/scripts/train_lm.py --preset mid --steps 2000 \
   --batch-size 2 --grad-accum 16 --grad-checkpointing --out artifacts/mid
 ```
@@ -83,18 +83,18 @@ Artefatos gerados (fora do git): `data/raw/`, `data/processed/`, `artifacts/`.
 ## Rodando na Muse (via GitHub)
 
 A Muse baixa o repositório e executa; `data/`, `artifacts/` e `.venv/` ficam fora do
-git. Na máquina remota:
+git. O corpus CC0 (`train/data/cc0/`) vai junto no clone. Na máquina remota:
 
 ```bash
-bash train/scripts/muse.sh setup    # venv + corpus Carolina + tokenizer + tokens
+bash train/scripts/muse.sh setup    # venv + corpus de conversa + tokenizer + tokens
 bash train/scripts/muse.sh bench    # 20 steps de poc/mid/large, mede tok/s
 bash train/scripts/muse.sh train --preset mid --steps 2000 \
   --batch-size 2 --grad-accum 16 --grad-checkpointing --out artifacts/mid
 ```
 
-Requisitos na Muse: Python >= 3.10, acesso à internet para baixar do Hugging Face, e
-disco livre (~1–2 GB para a amostra atual + checkpoints). Se a Muse não tiver internet,
-é preciso subir o corpus manualmente ou usar um espelho.
+Requisitos na Muse: Python >= 3.10 e disco livre (~1–2 GB para corpus/checkpoints). O
+`setup` só precisa de internet para instalar dependências (requirements) se o `.venv`
+ainda não existir; o corpus é gerado localmente.
 
 ## Protótipo de interface (Swing + Rust via Panama/FFM)
 
@@ -102,8 +102,8 @@ Interface/fluxo mínimo com inferência real do `ChibiLM` em Rust (o texto vem d
 pequeno treinado; estados/órgão ainda são heurísticos de protótipo):
 
 ```bash
-.venv/bin/python train/scripts/export_model.py artifacts/poc_ui/checkpoint.pt \
-  --out artifacts/poc_ui                      # gera model.safetensors + config.json + tokenizer.json
+.venv/bin/python train/scripts/export_model.py artifacts/chat_poc_v2/checkpoint.pt \
+  --out artifacts/chat_model                 # gera model.safetensors + config.json + tokenizer.json
 bash ui/run.sh                                  # abre a janela (Swing Metal padrão, C2 + ZGC)
 SMOKE=1 bash ui/run.sh                          # testa só a ponte FFM e imprime JSON
 bash ui/run.sh /caminho/do/modelo               # diretório com safetensors/config/tokenizer
@@ -121,6 +121,7 @@ bash ui/run.sh /caminho/do/modelo               # diretório com safetensors/con
 
 ## Próximos passos
 
-- Runtime Rust mínimo + formato de exportação de pesos.
-- Dados de conversa/persona em PT (reais com licença ou sintéticos).
-- Rede de segurança de eval (coerência, persona, sanidade) e depois especialistas de controle.
+- Mais treino/avaliação de coerência e persona (eval próprio de sanidade).
+- Especialistas de controle (movimento, sentimento, entropia) e roteador treinado.
+- Memória RAG (embedding pequeno) + KV cache curto.
+- Exportar/integrar com Inochi2D no lugar da cara desenhada.

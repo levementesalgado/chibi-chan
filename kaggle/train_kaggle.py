@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Treino conversa.nucleo no Kaggle T4, retomavel, export safetensors."""
 from __future__ import annotations
-import argparse, json, math, os, sys, time
+import argparse, json, math, os, shutil, sys, time
 from pathlib import Path
 import numpy as np
 import torch
@@ -28,7 +28,9 @@ def main():
     ap.add_argument("--preset", choices=PRESETS, default="large")
     ap.add_argument("--steps", type=int, default=8000)
     ap.add_argument("--batch-size", type=int, default=16)
-    ap.add_argument("--grad-accum", type=int, default=4)
+    ap.add_argument("--grad-accum", type=int, default=8)
+    ap.add_argument("--grad-checkpointing", action="store_true",
+                    help="recalcula ativações no backward (menos VRAM, ~25%% mais lento)")
     ap.add_argument("--lr", type=float, default=6e-4)
     ap.add_argument("--out", type=Path, default=Path("/kaggle/working/chibi-conversa"))
     ap.add_argument("--save-every", type=int, default=500)
@@ -38,7 +40,11 @@ def main():
     print("device", dev, torch.cuda.get_device_name(0) if dev == "cuda" else "")
     meta = json.loads((REPO / "artifacts/data/tokens_meta.json").read_text())
     data = np.memmap(REPO / "artifacts/data/tokens.bin", dtype=np.dtype(meta["dtype"]), mode="r")
-    cfg = ModelConfig(vocab_size=int(meta.get("vocab_size", 16384)), **PRESETS[args.preset])
+    cfg = ModelConfig(
+        vocab_size=int(meta.get("vocab_size", 16384)),
+        grad_checkpointing=args.grad_checkpointing,
+        **PRESETS[args.preset],
+    )
     model = ChibiLM(cfg).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.1, betas=(0.9, 0.95), fused=(dev == "cuda"))
     scaler = torch.amp.GradScaler("cuda", enabled=(dev == "cuda"))
@@ -75,16 +81,21 @@ def main():
     try:
         from safetensors.torch import save_file
         sd = {
-            k: v.detach().cpu().contiguous()
+            k: v.detach().cpu().contiguous().float()
             for k, v in model.state_dict().items()
             if not (cfg.tie_embeddings and k == "lm_head.weight")
         }
-        save_file(sd, str(args.out / "conversa-nucleo.safetensors"),
+        out_dir = args.out
+        save_file(sd, str(out_dir / "model.safetensors"),
                   metadata={"preset": args.preset, "config": json.dumps(cfg.to_dict())})
-        print("safetensors", args.out / "conversa-nucleo.safetensors")
+        (out_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
+        tok_src = REPO / "artifacts" / "tokenizer" / "tokenizer-16384.json"
+        if tok_src.exists():
+            shutil.copyfile(tok_src, out_dir / "tokenizer.json")
+        print("runtime export", out_dir / "model.safetensors", out_dir / "config.json", out_dir / "tokenizer.json")
     except Exception as e:
-        print("safetensors falhou", e)
-    (args.out / "train_meta.json").write_text(json.dumps({"preset": args.preset, "params": model.num_params(), "steps": args.steps, "last_loss": losses[-1] if losses else None, "seconds": round(time.time()-t0, 1)}, indent=2))
+        print("export runtime falhou", e)
+    (args.out / "train_meta.json").write_text(json.dumps({"preset": args.preset, "params": model.num_params(), "steps": args.steps, "grad_checkpointing": args.grad_checkpointing, "last_loss": losses[-1] if losses else None, "seconds": round(time.time()-t0, 1)}, indent=2))
     return 0
 
 if __name__ == "__main__":

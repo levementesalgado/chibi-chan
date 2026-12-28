@@ -64,14 +64,15 @@ demanda; demais ficam em disco via `mmap`/cache LRU.
   embedding de memória pode ser pronto pequeno).
 - Nada de "fetch em qualquer site e jogar no treino": usar licença compatível/permissão
   explícita, registrar proveniência, filtrar PII/toxicidade/ruído.
-- Carolina é a espinha dorsal de língua PT; conversa/persona vem de dados de diálogo em
-  PT (reais licenciados ou sintéticos) e fóruns/blogs só como estilo/tema após filtro.
+- O corpus principal é diálogo sintético de conversa/anime/moe em PT-BR gerado no repo
+  (`train/scripts/make_chat_corpus.py`), reforçado com diálogos CC0 em `train/data/cc0`.
+  Carolina fica só como corpus opcional de texto geral, não é mais usado no treino.
 - Avaliar coerência/persona/sanidade, não precisão factual.
 
 ## Ciclo de vida
 
 1. Documentação e registro de órgãos (este arquivo + YAML).
-2. Pipeline de dados/tokenizer (amostra Carolina já rodando).
+2. Corpus de conversa + tokenizer + tokens prontos (`make_chat_corpus.py`).
 3. Runtime Rust + formato de pesos.
 4. Protótipos de conversa (presets `smoke`/`tiny`/`poc`/`mid`/`large`).
 5. Controles básicos → memória RAG → entropia → movimento elaborado.
