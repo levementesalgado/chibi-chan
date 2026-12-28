@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 LIB="$ROOT/infer/target/release/libchibi_infer.so"
-MODEL="${1:-$ROOT/artifacts/poc_ui/checkpoint.pt}"
+MODEL="${1:-$ROOT/artifacts/poc_ui}"
 
 echo "== cargo build (cdylib) =="
 cargo build --release --manifest-path "$ROOT/infer/Cargo.toml"

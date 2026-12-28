@@ -36,12 +36,8 @@ import javax.swing.WindowConstants;
  *      ChibiUI --smoke <libchibi_infer.so> <model_path>
  */
 public final class ChibiUI {
-    private static final Color BG = new Color(0xF7F2F8);
-    private static final Color CARD = Color.WHITE;
-    private static final Color ACCENT = new Color(0xC45C8A);
-    private static final Color USER_BG = new Color(0xF3D9E6);
-    private static final Color ASSISTANT_BG = new Color(0xECE7F4);
-    private static final Color MUTED = new Color(0x6B6470);
+    // Cores do rosto desenhado à mão (o resto da UI usa o Metal padrão).
+    private static final Color FACE_LINE = new Color(0x3B2A3E);
 
     private final ChibiNative nativeBridge;
     private final MemorySegment engine;
@@ -53,7 +49,8 @@ public final class ChibiUI {
     private final JLabel organLabel = new JLabel("conversa.nucleo");
     private final JLabel moodLabel = new JLabel("—");
     private final JLabel gestureLabel = new JLabel("—");
-    private final JLabel memoryLabel = new JLabel("RAG: desligado (mock)");
+    private final JLabel memoryLabel = new JLabel("RAG: desligado");
+    private final JLabel backendLabel = new JLabel("backend: —");
     private final JProgressBar entropyBar = new JProgressBar(0, 100);
     private final JLabel statusLabel = new JLabel("pronto");
     private final FacePanel face = new FacePanel();
@@ -62,7 +59,7 @@ public final class ChibiUI {
         nativeBridge = new ChibiNative(libPath);
         engine = nativeBridge.open(modelPath);
         buildUi(modelPath);
-        appendMessage("chibi-chan", "Oi! Sou um protótipo de interface. Falo por um mock em Rust chamado via FFM/Panama; a inferência real entra depois no mesmo contrato.", false);
+        appendMessage("chibi-chan", "Oi! Sou a chibi-chan em modo protótipo. Meu texto vem de um modelo pequeno treinado do zero em português; ainda não sou coerente, mas o fluxo é real.", false);
         input.requestFocusInWindow();
     }
 
@@ -78,27 +75,15 @@ public final class ChibiUI {
         frame.setSize(920, 640);
         frame.setLocationRelativeTo(null);
 
-        // Centro: histórico de mensagens
+        // Centro: histórico de mensagens (visual 100% Metal padrão)
         messages.setLayout(new BoxLayout(messages, BoxLayout.Y_AXIS));
-        messages.setBackground(BG);
         messages.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         JScrollPane scroll = new JScrollPane(messages);
-        scroll.setBorder(null);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
 
         // Sul: entrada
         JPanel inputBar = new JPanel(new BorderLayout(8, 0));
-        inputBar.setBackground(CARD);
-        inputBar.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-        input.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 15));
-        input.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xD8CFD8)),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
-        send.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 14));
-        send.setForeground(Color.WHITE);
-        send.setBackground(ACCENT);
-        send.setFocusPainted(false);
-        send.setBorder(BorderFactory.createEmptyBorder(8, 16, 8, 16));
+        inputBar.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         input.addActionListener(e -> onSend());
         send.addActionListener((ActionEvent e) -> onSend());
         inputBar.add(input, BorderLayout.CENTER);
@@ -107,12 +92,11 @@ public final class ChibiUI {
         // Leste: estados (o que o runtime traduz para o Inochi)
         JPanel side = new JPanel();
         side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
-        side.setBackground(CARD);
         side.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
         side.setPreferredSize(new Dimension(260, 0));
 
         JLabel title = new JLabel("estado da chibi-chan");
-        title.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 15));
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 15f));
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(title);
         side.add(Box.createVerticalStrut(10));
@@ -124,19 +108,16 @@ public final class ChibiUI {
         side.add(Box.createVerticalStrut(12));
 
         side.add(sectionLabel("órgão ativo"));
-        organLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
         organLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(organLabel);
         side.add(Box.createVerticalStrut(8));
 
         side.add(sectionLabel("sentimento"));
-        moodLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
         moodLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(moodLabel);
         side.add(Box.createVerticalStrut(8));
 
         side.add(sectionLabel("movimento"));
-        gestureLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
         gestureLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(gestureLabel);
         side.add(Box.createVerticalStrut(8));
@@ -149,35 +130,27 @@ public final class ChibiUI {
         side.add(entropyBar);
         side.add(Box.createVerticalStrut(12));
 
-        memoryLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
-        memoryLabel.setForeground(MUTED);
         memoryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(memoryLabel);
         side.add(Box.createVerticalGlue());
 
-        statusLabel.setFont(new Font(Font.SANS_SERIF, Font.ITALIC, 12));
-        statusLabel.setForeground(MUTED);
+        statusLabel.setFont(statusLabel.getFont().deriveFont(Font.ITALIC, 12f));
         statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(statusLabel);
-        JLabel backend = new JLabel("backend: Rust via FFM (mock)");
-        backend.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-        backend.setForeground(MUTED);
-        backend.setAlignmentX(Component.LEFT_ALIGNMENT);
-        side.add(backend);
+        backendLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        side.add(backendLabel);
         String modelName = modelPath.isEmpty() ? "(nenhum)" : modelPath;
         JLabel modelLbl = new JLabel("modelo: " + shorten(modelName));
-        modelLbl.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-        modelLbl.setForeground(MUTED);
         modelLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         modelLbl.setToolTipText(modelName);
         side.add(modelLbl);
 
         JPanel sideWrap = new JPanel(new BorderLayout());
-        sideWrap.setBackground(CARD);
         sideWrap.add(side, BorderLayout.CENTER);
         sideWrap.setPreferredSize(new Dimension(280, 0));
+        sideWrap.setBorder(BorderFactory.createMatteBorder(0, 1, 0, 0,
+                UIManager.getColor("Separator.foreground")));
 
-        frame.getContentPane().setBackground(BG);
         frame.add(scroll, BorderLayout.CENTER);
         frame.add(inputBar, BorderLayout.SOUTH);
         frame.add(sideWrap, BorderLayout.EAST);
@@ -185,8 +158,7 @@ public final class ChibiUI {
 
     private JLabel sectionLabel(String text) {
         JLabel lbl = new JLabel(text.toUpperCase());
-        lbl.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 10));
-        lbl.setForeground(MUTED);
+        lbl.setFont(lbl.getFont().deriveFont(Font.BOLD, 10f));
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         return lbl;
     }
@@ -211,11 +183,13 @@ public final class ChibiUI {
                     String json = get();
                     String reply = MiniJson.string(json, "reply");
                     String organ = MiniJson.string(json, "organ");
+                    String backend = MiniJson.string(json, "backend");
                     String mood = MiniJson.string(json, "sentimento");
                     String gesture = MiniJson.string(json, "movimento");
                     double entropy = MiniJson.number(json, "entropia");
                     appendMessage("chibi-chan", reply.isEmpty() ? "(sem resposta)" : reply, false);
                     organLabel.setText(organ.isEmpty() ? "—" : organ);
+                    backendLabel.setText("backend: Rust via FFM (" + (backend.equals("real") ? "modelo real" : backend.isEmpty() ? "?" : backend) + ")");
                     moodLabel.setText(mood.isEmpty() ? "—" : mood);
                     gestureLabel.setText(gesture.isEmpty() ? "—" : gesture);
                     entropyBar.setValue((int) Math.round(entropy * 100));
@@ -241,16 +215,14 @@ public final class ChibiUI {
         bubble.setWrapStyleWord(true);
         bubble.setEditable(false);
         bubble.setFocusable(false);
-        bubble.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
-        bubble.setForeground(new Color(0x2A2430));
-        bubble.setBackground(user ? USER_BG : ASSISTANT_BG);
-        bubble.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        bubble.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UIManager.getColor("Separator.foreground")),
+                BorderFactory.createEmptyBorder(6, 8, 6, 8)));
         bubble.setSize(new Dimension(420, Short.MAX_VALUE));
         bubble.setMaximumSize(new Dimension(480, Short.MAX_VALUE));
 
         JLabel author = new JLabel(who);
-        author.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
-        author.setForeground(MUTED);
+        author.setFont(author.getFont().deriveFont(Font.BOLD, 11f));
 
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -314,12 +286,12 @@ public final class ChibiUI {
             };
             g.setColor(skin);
             g.fillOval(cx - r, cy - r, 2 * r, 2 * r);
-            g.setColor(ACCENT);
+            g.setColor(FACE_LINE);
             g.setStroke(new java.awt.BasicStroke(2f));
             g.drawOval(cx - r, cy - r, 2 * r, 2 * r);
 
             // olhos
-            g.setColor(new Color(0x3B2A3E));
+            g.setColor(FACE_LINE);
             g.fillOval(cx - 24, cy - 10, 7, 9);
             g.fillOval(cx + 17, cy - 10, 7, 9);
 
@@ -335,7 +307,7 @@ public final class ChibiUI {
 
             // "gesto": aceno simples
             if (gesture.equals("acenar")) {
-                g.setColor(ACCENT);
+                g.setColor(FACE_LINE);
                 g.setStroke(new java.awt.BasicStroke(2.5f));
                 g.drawArc(cx + r - 4, cy - 28, 26, 36, -60, 120);
                 g.drawArc(cx + r - 12, cy - 24, 26, 36, -50, 110);
@@ -366,7 +338,7 @@ public final class ChibiUI {
             System.err.println("uso: ChibiUI <libchibi_infer.so> <model_path>");
             System.exit(2);
         }
-        UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
+        UIManager.setLookAndFeel(new javax.swing.plaf.metal.MetalLookAndFeel());
         SwingUtilities.invokeLater(() -> new ChibiUI(args[0], args[1]).show());
     }
 }

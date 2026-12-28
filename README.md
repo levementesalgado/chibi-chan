@@ -71,20 +71,25 @@ disco livre (~1–2 GB para a amostra atual + checkpoints). Se a Muse não tiver
 
 ## Protótipo de interface (Swing + Rust via Panama/FFM)
 
-Fluxo mínimo para pensar interface, estados e integração, ainda com resposta simulada
-no Rust (o checkpoint `poc` real entra depois no mesmo contrato):
+Interface/fluxo mínimo com inferência real do `ChibiLM` em Rust (o texto vem do modelo
+pequeno treinado; estados/órgão ainda são heurísticos de protótipo):
 
 ```bash
-bash ui/run.sh                                  # abre a janela (Swing, C2 + ZGC)
+.venv/bin/python train/scripts/export_model.py artifacts/poc_ui/checkpoint.pt \
+  --out artifacts/poc_ui                      # gera model.safetensors + config.json + tokenizer.json
+bash ui/run.sh                                  # abre a janela (Swing Metal padrão, C2 + ZGC)
 SMOKE=1 bash ui/run.sh                          # testa só a ponte FFM e imprime JSON
-bash ui/run.sh /caminho/checkpoint.pt           # passa um modelo/checkpoint
+bash ui/run.sh /caminho/do/modelo               # diretório com safetensors/config/tokenizer
 ```
 
 - `infer/src/lib.rs`: cdylib Rust com ABI C (`lynnq_open`, `lynnq_generate`, `lynnq_close`,
-  `lynnq_free_string`); devolve JSON `{reply, organ, model, estado:{sentimento, movimento, entropia}}`.
+  `lynnq_free_string`); devolve JSON `{reply, organ, model, backend, estado:{sentimento, movimento, entropia}}`.
+  `backend` é `real` quando carregou um modelo; diretório vazio cai no mock de fluxo.
+- `infer/src/model.rs`: forward decoder-only em Rust puro (RMSNorm, RoPE intercalado, GQA,
+  SwiGLU, KV cache) + amostragem top-k/temperatura. Validado contra os logits do PyTorch.
 - `ui/src/ChibiNative.java`: chamada direta via `java.lang.foreign` (sem HTTP/JNI).
 - `ui/src/ChibiUI.java`: chat + painel de estado (órgão ativo, sentimento, movimento,
-  entropia, memória) e uma cara desenhada no lugar do Inochi2D.
+  entropia, memória) e uma cara desenhada no lugar do Inochi2D. Visual no Metal padrão.
 - Flags da JVM: `-XX:+UseZGC -XX:+TieredCompilation --enable-native-access=ALL-UNNAMED`.
 
 ## Próximos passos

@@ -1,21 +1,30 @@
 //! Runtime de inferência da chibi-chan — ABI C para chamada direta via Java FFM (Panama).
 //!
-//! Estado atual: protótipo de fluxo/interface. `lynnq_generate` devolve uma resposta
-//! simulada em JSON (texto + estados), mantendo o mesmo contrato que a inferência real
-//! (Rust, modelo pequeno) vai implementar depois.
-//!
 //! Contrato C:
 //!   const char* lynnq_version(void);
 //!   Engine*     lynnq_open(const char* model_path);
 //!   void        lynnq_close(Engine*);
 //!   char*       lynnq_generate(Engine*, const char* prompt, uint32_t max_tokens);
 //!   void        lynnq_free_string(char*);
+//!
+//! `model_path` aponta para um diretório com `model.safetensors`, `config.json` e
+//! `tokenizer.json` (gerado por `train/scripts/export_model.py`). Se vazio ou inválido,
+//! cai no mock de fluxo (necessário só para testar a UI sem pesos).
 
+mod model;
+
+use model::Model;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
+use std::path::Path;
+use tokenizers::Tokenizer;
 
 pub struct Engine {
     model_path: String,
+    model: Option<Model>,
+    tokenizer: Option<Tokenizer>,
+    load_error: Option<String>,
+    rng: u64,
     turn: u32,
 }
 
@@ -44,42 +53,126 @@ fn hash_str(s: &str) -> u32 {
     h
 }
 
-fn mock_reply(prompt: &str, turn: u32) -> (String, &'static str, &'static str, f32, &'static str) {
+fn pb_organ(prompt: &str) -> &'static str {
     let p = prompt.to_lowercase();
-    let (organ, reply) = if p.contains("oi") || p.contains("olá") || p.contains("ola") || p.contains("eai") {
-        ("conversa.social", "Oi! Eu sou a chibi-chan em modo protótipo. Ainda estou aprendendo a falar direitinho, mas já dá pra brincar de conversar comigo!")
+    if p.contains("oi") || p.contains("olá") || p.contains("ola") || p.contains("eai") {
+        "conversa.social"
     } else if p.contains("anime") || p.contains("manga") || p.contains("jogo") {
-        ("conversa.roleplay", "Anime! Esse é um dos meus assuntos favoritos. Quando eu tiver meus dados de conversa, vou conseguir puxar assunto sobre isso de verdade.")
+        "conversa.roleplay"
     } else if p.contains("triste") || p.contains("mal") || p.contains("cansad") {
-        ("conversa.emocional", "Poxa... se você quiser, podemos falar com calma sobre isso. Eu ainda sou só um protótipo, mas estou aqui do seu lado.")
+        "conversa.emocional"
     } else if p.contains("curios") || p.contains("fato") || p.contains("sabia") {
-        ("conversa.curiosidade", "Curiosidade! O cérebro humano adora padrões e histórias. Por enquanto eu só repito um protótipo, mas logo terei curiosidades de verdade para dividir.")
+        "conversa.curiosidade"
     } else {
-        ("conversa.nucleo", "Entendi! Este é um protótipo de fluxo: o texto ainda é simulado, mas a interface, os estados e a ponte Java↔Rust já estão funcionando.")
-    };
-    let moods = ["calma", "curiosa", "animada", "pensativa"];
-    let gestures = ["idle", "acenar", "inclinar_cabeca", "olhar_usuario"];
-    let h = hash_str(prompt).wrapping_add(turn * 2654435761);
-    let mood = moods[(h as usize) % moods.len()];
-    let gesture = gestures[((h >> 8) as usize) % gestures.len()];
-    let energy = ((h >> 16) % 1000) as f32 / 1000.0;
-    (reply.to_string(), organ, mood, energy, gesture)
+        "conversa.nucleo"
+    }
+}
+
+fn mock_reply(prompt: &str) -> &'static str {
+    match pb_organ(prompt) {
+        "conversa.social" => "Oi! Eu sou a chibi-chan em modo protótipo. Ainda estou aprendendo a falar direitinho, mas já dá pra brincar de conversar comigo!",
+        "conversa.roleplay" => "Anime! Esse é um dos meus assuntos favoritos. Quando eu tiver meus dados de conversa, vou conseguir puxar assunto sobre isso de verdade.",
+        "conversa.emocional" => "Poxa... se você quiser, podemos falar com calma sobre isso. Eu ainda sou só um protótipo, mas estou aqui do seu lado.",
+        "conversa.curiosidade" => "Curiosidade! O cérebro humano adora padrões e histórias. Por enquanto eu só repito um protótipo, mas logo terei curiosidades de verdade para dividir.",
+        _ => "Entendi! Este é um protótipo de fluxo: o texto ainda é simulado, mas a interface, os estados e a ponte Java↔Rust já estão funcionando.",
+    }
+}
+
+impl Engine {
+    fn sample(logits: &[f32], temperature: f32, top_k: usize, rng: &mut u64) -> u32 {
+        let temp = temperature.max(1e-6);
+        let mut idx: Vec<u32> = (0..logits.len() as u32).collect();
+        idx.sort_unstable_by(|&a, &b| logits[b as usize].partial_cmp(&logits[a as usize]).unwrap());
+        let k = top_k.min(idx.len());
+        idx.truncate(k);
+        let scaled: Vec<f32> = idx.iter().map(|&i| logits[i as usize] / temp).collect();
+        let max_s = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let exps: Vec<f32> = scaled.iter().map(|s| (s - max_s).exp()).collect();
+        let sum: f32 = exps.iter().sum();
+        *rng ^= *rng << 13;
+        *rng ^= *rng >> 7;
+        *rng ^= *rng << 17;
+        let r = (*rng % 1_000_000) as f32 / 1_000_000.0;
+        let mut acc = 0.0f32;
+        for (j, &e) in exps.iter().enumerate() {
+            acc += e / sum;
+            if r < acc { return idx[j]; }
+        }
+        *idx.last().unwrap()
+    }
+
+    fn generate_real(&mut self, prompt: &str, max_tokens: u32, temperature: f32, top_k: usize) -> String {
+        let Engine { model, tokenizer, rng, .. } = self;
+        let (Some(model), Some(tok)) = (model.as_mut(), tokenizer.as_ref()) else {
+            return String::new();
+        };
+        let enc = match tok.encode(prompt, false) {
+            Ok(e) => e,
+            Err(e) => return format!("[erro tokenizando: {e}]"),
+        };
+        let bos = tok.token_to_id("<bos>").unwrap_or(1);
+        let eos = tok.token_to_id("<eos>").unwrap_or(2);
+        let max_seq = model.cfg.max_seq_len;
+        let mut ids: Vec<u32> = Vec::with_capacity(enc.get_ids().len() + 1);
+        ids.push(bos);
+        ids.extend_from_slice(enc.get_ids());
+        if ids.len() > max_seq { ids.truncate(max_seq); }
+        model.reset();
+        let mut logits = Vec::new();
+        for &t in &ids {
+            logits = model.forward(t);
+        }
+        let mut generated: Vec<u32> = Vec::new();
+        let budget = (max_tokens as usize).min(max_seq.saturating_sub(ids.len()));
+        for step in 0..budget {
+            let next = Self::sample(&logits, temperature, top_k, rng);
+            if next == eos || next == 0 { break; }
+            generated.push(next);
+            if step + 1 < budget {
+                logits = model.forward(next);
+            }
+        }
+        if generated.is_empty() {
+            return "(sem resposta)".to_string();
+        }
+        let text = tok.decode(&generated, true).unwrap_or_default();
+        let text = text.trim().to_string();
+        if text.is_empty() { "(sem resposta)".to_string() } else { text }
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn lynnq_version() -> *const c_char {
-    b"0.1.0-ffi-mock\0".as_ptr() as *const c_char
+    b"0.2.0-ffi-infer\0".as_ptr() as *const c_char
 }
 
-/// Abre um modelo/preset. `model_path` é apenas registrado no protótipo (pode ser "",
-/// um checkpoint ou um diretório). Retorna NULL em ponteiro nulo.
 #[no_mangle]
 pub unsafe extern "C" fn lynnq_open(model_path: *const c_char) -> *mut Engine {
     if model_path.is_null() {
         return std::ptr::null_mut();
     }
     let path = CStr::from_ptr(model_path).to_string_lossy().into_owned();
-    let engine = Engine { model_path: path, turn: 0 };
+    let mut engine = Engine {
+        model_path: path.clone(),
+        model: None,
+        tokenizer: None,
+        load_error: None,
+        rng: 0x9E3779B97F4A7C15,
+        turn: 0,
+    };
+    if !path.is_empty() {
+        let dir = Path::new(&path);
+        let cfg = Model::load(dir);
+        let tok = Tokenizer::from_file(dir.join("tokenizer.json"));
+        match (cfg, tok) {
+            (Ok(m), Ok(t)) => {
+                engine.model = Some(m);
+                engine.tokenizer = Some(t);
+            }
+            (Err(e), _) => engine.load_error = Some(format!("modelo: {e}")),
+            (_, Err(e)) => engine.load_error = Some(format!("tokenizer: {e}")),
+        }
+    }
     Box::into_raw(Box::new(engine))
 }
 
@@ -90,13 +183,11 @@ pub unsafe extern "C" fn lynnq_close(engine: *mut Engine) {
     }
 }
 
-/// Gera uma resposta. Devolve uma string JSON alocada com `CString::into_raw`;
-/// o chamador deve liberar com `lynnq_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn lynnq_generate(
     engine: *mut Engine,
     prompt: *const c_char,
-    _max_tokens: u32,
+    max_tokens: u32,
 ) -> *mut c_char {
     if engine.is_null() || prompt.is_null() {
         return std::ptr::null_mut();
@@ -104,17 +195,34 @@ pub unsafe extern "C" fn lynnq_generate(
     let engine = &mut *engine;
     let prompt = CStr::from_ptr(prompt).to_string_lossy().into_owned();
     engine.turn = engine.turn.wrapping_add(1);
-    let (reply, organ, mood, energy, gesture) = mock_reply(&prompt, engine.turn);
+    let h = hash_str(&prompt).wrapping_add(engine.turn.wrapping_mul(2654435761));
+    engine.rng ^= (h as u64) << 32 | h as u64 | 1;
+
+    let reply = if let Some(err) = &engine.load_error {
+        format!("[erro carregando modelo: {err}]")
+    } else if engine.model.is_some() {
+        engine.generate_real(&prompt, max_tokens.min(96), 0.8, 40)
+    } else {
+        mock_reply(&prompt).to_string()
+    };
+    let organ = if engine.load_error.is_some() { "sistema" } else { pb_organ(&prompt) };
+    let moods = ["calma", "curiosa", "animada", "pensativa"];
+    let gestures = ["idle", "acenar", "inclinar_cabeca", "olhar_usuario"];
+    let mood = moods[(h as usize) % moods.len()];
+    let gesture = gestures[((h >> 8) as usize) % gestures.len()];
+    let energy = ((h >> 16) % 1000) as f32 / 1000.0;
+    let backend = if engine.model.is_some() { "real" } else { "mock" };
     let json = format!(
-        "{{\"reply\":\"{}\",\"organ\":\"{}\",\"model\":\"{}\",\"estado\":{{\"sentimento\":\"{}\",\"movimento\":\"{}\",\"entropia\":{:.2}}}}}",
+        "{{\"reply\":\"{}\",\"organ\":\"{}\",\"model\":\"{}\",\"backend\":\"{}\",\"estado\":{{\"sentimento\":\"{}\",\"movimento\":\"{}\",\"entropia\":{:.2}}}}}",
         json_escape(&reply),
         organ,
         json_escape(&engine.model_path),
+        backend,
         mood,
         gesture,
         energy,
     );
-    CString::new(json).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    CString::new(json.replace('\0', "")).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
