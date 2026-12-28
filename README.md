@@ -69,6 +69,24 @@ Requisitos na Muse: Python >= 3.10, acesso à internet para baixar do Hugging Fa
 disco livre (~1–2 GB para a amostra atual + checkpoints). Se a Muse não tiver internet,
 é preciso subir o corpus manualmente ou usar um espelho.
 
+## Protótipo de interface (Swing + Rust via Panama/FFM)
+
+Fluxo mínimo para pensar interface, estados e integração, ainda com resposta simulada
+no Rust (o checkpoint `poc` real entra depois no mesmo contrato):
+
+```bash
+bash ui/run.sh                                  # abre a janela (Swing, C2 + ZGC)
+SMOKE=1 bash ui/run.sh                          # testa só a ponte FFM e imprime JSON
+bash ui/run.sh /caminho/checkpoint.pt           # passa um modelo/checkpoint
+```
+
+- `infer/src/lib.rs`: cdylib Rust com ABI C (`lynnq_open`, `lynnq_generate`, `lynnq_close`,
+  `lynnq_free_string`); devolve JSON `{reply, organ, model, estado:{sentimento, movimento, entropia}}`.
+- `ui/src/ChibiNative.java`: chamada direta via `java.lang.foreign` (sem HTTP/JNI).
+- `ui/src/ChibiUI.java`: chat + painel de estado (órgão ativo, sentimento, movimento,
+  entropia, memória) e uma cara desenhada no lugar do Inochi2D.
+- Flags da JVM: `-XX:+UseZGC -XX:+TieredCompilation --enable-native-access=ALL-UNNAMED`.
+
 ## Próximos passos
 
 - Runtime Rust mínimo + formato de exportação de pesos.
