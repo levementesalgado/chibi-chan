@@ -1,0 +1,5 @@
+# Dependências para o Kaggle. NÃO instalar torch aqui: o Kaggle já traz PyTorch
+# com CUDA, e o train/requirements.txt aponta para o índice CPU (quebraria a GPU).
+tokenizers>=0.23,<1
+numpy
+safetensors

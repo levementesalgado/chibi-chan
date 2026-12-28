@@ -46,8 +46,11 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     ckpt_path = args.out / "checkpoint.pt"
     if ckpt_path.exists():
-        ck = torch.load(ckpt_path, map_location=dev)
-        model.load_state_dict(ck["model"]); opt.load_state_dict(ck["optimizer"]); start = int(ck["step"])
+        ck = torch.load(ckpt_path, map_location=dev, weights_only=False)
+        model.load_state_dict(ck["model"]); opt.load_state_dict(ck["optimizer"])
+        if "scaler" in ck:
+            scaler.load_state_dict(ck["scaler"])
+        start = int(ck["step"])
         print("retomado step", start)
     rng = np.random.default_rng(args.seed + start)
     print("preset", args.preset, "params", model.num_params(), "tokens", len(data))
@@ -67,11 +70,17 @@ def main():
         if step % 20 == 0 or step == args.steps - 1:
             print(f"step {step}/{args.steps} loss {acc:.4f} lr {lr:.2e} {time.time()-t0:.0f}s", flush=True)
         if (step + 1) % args.save_every == 0 or step == args.steps - 1:
-            torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "config": cfg.to_dict(), "step": step + 1, "preset": args.preset, "loss": acc}, ckpt_path)
+            torch.save({"model": model.state_dict(), "optimizer": opt.state_dict(), "scaler": scaler.state_dict(), "config": cfg.to_dict(), "step": step + 1, "preset": args.preset, "loss": acc}, ckpt_path)
             print("checkpoint", ckpt_path, flush=True)
     try:
         from safetensors.torch import save_file
-        save_file({k: v.detach().cpu().contiguous() for k, v in model.state_dict().items()}, str(args.out / "conversa-nucleo.safetensors"), metadata={"preset": args.preset, "config": json.dumps(cfg.to_dict())})
+        sd = {
+            k: v.detach().cpu().contiguous()
+            for k, v in model.state_dict().items()
+            if not (cfg.tie_embeddings and k == "lm_head.weight")
+        }
+        save_file(sd, str(args.out / "conversa-nucleo.safetensors"),
+                  metadata={"preset": args.preset, "config": json.dumps(cfg.to_dict())})
         print("safetensors", args.out / "conversa-nucleo.safetensors")
     except Exception as e:
         print("safetensors falhou", e)
