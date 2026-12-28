@@ -23,6 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO / "data" / "processed"
 OUT = OUT_DIR / "chat_corpus.txt"
 STATS = OUT_DIR / "chat_stats.json"
+CC0_DIR = REPO / "train" / "data" / "cc0"
 
 PERSONA = (
     "chibi-chan é uma garota anime fofa e genki, fala com jeitinho moe, "
@@ -38,7 +39,13 @@ INTERJ = [
 ]
 MOE_END = [
     "~", "!", "!!", "~!", " ♡", " (≧▽≦)", " (๑˃ᴗ˂)ﻭ", " uwu", " >w<", " ~♪", "...",
+    " (´｡• ᵕ •｡`)", " (*/ω＼*)", " (≧◡≦)", " ehehe~", " hihi~", " kyun~!", " nya~",
 ]
+OPENERS = [
+    "Kyaa~!", "Kyaa!", "Ehehe~", "Ehehe,", "Oiii!", "Uwu,", "Hihi~", "Kyun~!",
+    "Nyaa~!", "Aaah,", "Ufufu~", "Ara ara~", "Hmm~", "Ohhh!", "Uwaa~!", "Moe moe kyun!",
+]
+LAUGHS = ["ehehe~", "hihi~", "ufufu~", "kyaa~", "hahaha", "hehe~", "nyaa~"]
 
 ANIMES = [
     "Naruto", "One Piece", "Sailor Moon", "Madoka Magica", "K-On!", "Nichijou",
@@ -480,6 +487,117 @@ def cat_follow(rng):
     ])
     return a
 
+# ---------------------------------------------------------------- CC0 externo
+# Diálogos PT-BR em JSONL (CC0, fornecidos pelo usuário) entram como reforço de
+# estilo: o texto original é preservado e ganha camadas de Kyaa/kaomoji/risadinha.
+
+def load_cc0(directory: Path):
+    """Lê todos os *.jsonl do diretório, removendo textos repetidos."""
+    entries = []
+    seen = set()
+    if not directory.exists():
+        return entries
+    for path in sorted(directory.rglob("*.jsonl")):
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    text = json.loads(line).get("text", "").strip()
+                except json.JSONDecodeError:
+                    continue
+                if not text:
+                    continue
+                h = hash(text)
+                if h in seen:
+                    continue
+                seen.add(h)
+                entries.append({"text": text, "source": path.stem})
+    return entries
+
+
+def parse_cc0_dialogue(text: str):
+    """Converte 'Usuário:/Assistente:' em lista [(user, assistant), ...]."""
+    turns = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith("usuário:") or low.startswith("usuario:"):
+            turns.append(["", ""])
+            turns[-1][0] = line.split(":", 1)[1].strip()
+        elif low.startswith("assistente:"):
+            body = line.split(":", 1)[1].strip()
+            if turns:
+                turns[-1][1] = (turns[-1][1] + " " + body).strip()
+            else:
+                turns.append(["", body])
+        elif turns:
+            # continuação de linha (raro)
+            turns[-1][1] = (turns[-1][1] + " " + line).strip()
+    return [(u, a) for u, a in turns if u and a]
+
+
+def moe_flavor(rng: random.Random, text: str, mode: str | None = None) -> str:
+    """Adiciona Kyaa/kaomoji/risadinha em volta de uma resposta existente."""
+    mode = mode or rng.choice(["opener", "closer", "both", "both", "opener", "closer"])
+    out = text
+    if mode in ("opener", "both"):
+        op = rng.choice(OPENERS)
+        body = out[:1].lower() + out[1:] if (op.endswith(",") or op.endswith("~") or op.endswith("!")) and out[:1].isupper() else out
+        out = f"{op} {body}"
+    if mode in ("closer", "both"):
+        tail = rng.choice(MOE_END + LAUGHS)
+        if not out.rstrip().endswith(tuple("!?.~♡)")):
+            out = out.rstrip() + rng.choice([".", "!", "~"]) + " " + tail
+        else:
+            out = out.rstrip() + " " + tail
+    if rng.random() < 0.18:
+        out = out + " " + rng.choice(LAUGHS)
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def cc0_dialogue_line(rng: random.Random, turns, style_idx: int) -> str:
+    parts = [f"<|persona|> {PERSONA}", f"<|estado|> {rng.choice(ESTADOS)}"]
+    for u, a in turns:
+        parts.append(f"<|turno_usuario|> {u}")
+        style = ["", "opener", "closer", "both"][style_idx % 4] if style_idx else None
+        parts.append(f"<|turno_assistente|> {moe_flavor(rng, a, style or None)}")
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+def cc0_paragraph_line(rng: random.Random, text: str, source: str) -> str:
+    if source.startswith("otaku"):
+        u = rng.choice(["me explica uma curiosidade de anime", "me conta uma coisa de otaku", "me fala algo interessante sobre mangá e anime", "me explica isso de anime direitinho"])
+    elif source.startswith("humanas"):
+        u = rng.choice(["me explica uma coisa interessante", "me conta uma curiosidade", "me tira uma dúvida", "me explica isso direitinho"])
+    else:
+        u = rng.choice(["me explica isso", "me conta mais", "me fala sobre isso", "me ajuda a entender isso"])
+    a = moe_flavor(rng, text, rng.choice(["opener", "closer", "both"]))
+    parts = [f"<|persona|> {PERSONA}", f"<|estado|> {rng.choice(ESTADOS)}",
+             f"<|turno_usuario|> {u}", f"<|turno_assistente|> {a}"]
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
+
+
+def make_cc0_examples(rng: random.Random, directory: Path, dialogue_variants: int, paragraph_variants: int):
+    entries = load_cc0(directory)
+    out = []
+    dia_count = para_count = 0
+    for e in entries:
+        turns = parse_cc0_dialogue(e["text"])
+        if turns:
+            dia_count += 1
+            for v in range(dialogue_variants):
+                out.append(("cc0_dialogo", cc0_dialogue_line(rng, turns, v)))
+        else:
+            para_count += 1
+            for _ in range(paragraph_variants):
+                out.append(("cc0_texto", cc0_paragraph_line(rng, e["text"], e["source"])))
+    return out, dia_count, para_count
+
+
 CATEGORIES = [
     ("greet", cat_greet, 12),
     ("how", cat_how, 10),
@@ -545,16 +663,22 @@ def main() -> int:
     ap.add_argument("--examples", type=int, default=150_000)
     ap.add_argument("--seed", type=int, default=20261227)
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--cc0-dir", type=Path, default=CC0_DIR)
+    ap.add_argument("--cc0-dialogue-variants", type=int, default=8)
+    ap.add_argument("--cc0-paragraph-variants", type=int, default=4)
     args = ap.parse_args()
     rng = random.Random(args.seed)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     seen: set[int] = set()
     cats = Counter()
-    n = 0
+    n_syn = 0
     attempts = 0
     max_attempts = args.examples * 10
+    cc0_examples, cc0_dia, cc0_para = make_cc0_examples(
+        rng, args.cc0_dir, args.cc0_dialogue_variants, args.cc0_paragraph_variants
+    )
     with args.out.open("w", encoding="utf-8") as f:
-        while n < args.examples and attempts < max_attempts:
+        while n_syn < args.examples and attempts < max_attempts:
             attempts += 1
             cat, line = make_dialogue(rng)
             if len(line) > MAX_LINE_CHARS:
@@ -565,10 +689,26 @@ def main() -> int:
             seen.add(h)
             f.write(line + "\n")
             cats[cat] += 1
-            n += 1
+            n_syn += 1
+        n_cc0 = 0
+        for cat, line in cc0_examples:
+            if len(line) > 1600:
+                continue
+            h = hash(line)
+            if h in seen:
+                continue
+            seen.add(h)
+            f.write(line + "\n")
+            cats[cat] += 1
+            n_cc0 += 1
+    n = n_syn + n_cc0
     total_chars = args.out.stat().st_size
     stats = {
         "examples": n,
+        "synthetic": n_syn,
+        "cc0_reinforced": n_cc0,
+        "cc0_unique_dialogues": cc0_dia,
+        "cc0_unique_paragraphs": cc0_para,
         "attempts": attempts,
         "chars": total_chars,
         "categories": dict(cats.most_common()),

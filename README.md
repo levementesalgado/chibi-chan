@@ -18,9 +18,10 @@ memória/RAG. No piso de 2 GB, 1 órgão de conversa ativo por turno.
 
 ## Corpus de conversa sintético (sem dados de terceiros)
 
-O corpus principal agora é **puro diálogo sintético PT-BR** focado em conversa, anime e
-moe (`chibi-chan`), gerado de forma determinística pelo próprio repositório — sem
-Wikipedia/Carolina nem scraping:
+O corpus principal agora é **puro diálogo PT-BR** focado em conversa, anime e moe
+(`chibi-chan`): 150 mil diálogos sintéticos determinísticos gerados pelo próprio repo +
+reforço de ~5 mil variações dos diálogos CC0 em `train/data/cc0/` (estilo Kyaa, kaomoji e
+risadinhas aplicado por fora). Sem Wikipedia/Carolina nem scraping:
 
 ```bash
 .venv/bin/python train/scripts/make_chat_corpus.py --examples 150000

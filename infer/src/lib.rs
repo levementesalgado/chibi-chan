@@ -108,7 +108,7 @@ impl Engine {
             return String::new();
         };
         let templated = format!(
-            "<|persona|> {PERSONA} <|estado|> {state} <|turno_usuario|> {prompt} <|turno_assistente|> "
+            "<|persona|> {PERSONA} <|estado|> {state} <|turno_usuario|> {prompt} <|turno_assistente|>"
         );
         let enc = match tok.encode(templated.as_str(), false) {
             Ok(e) => e,
