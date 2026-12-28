@@ -1,10 +1,20 @@
 # chibi-chan
 
-Sistema de conversa e entretenimento com personalidade própria: modelos pequenos
-treinados do zero em português, cada um com uma especialidade, com inferência em Rust e
-controle de modelo Inochi2D.
+Sistema de conversa e entretenimento com personalidade própria (multi-orgãos): modelos
+pequenos treinados do zero em português, cada um com uma especialidade, com inferência
+em Rust e controle de modelo Inochi2D.
 
+- Identidade e checklist: [`docs/CHIBI_CHAN.md`](docs/CHIBI_CHAN.md)
 - Arquitetura: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Registro de órgãos: [`configs/organs.yaml`](configs/organs.yaml)
+- Execução remota: Muse (gerenciador de máquinas), operada por Lynnq-tan
+
+## Órgãos de conversa (inicial)
+
+`conversa.nucleo` (100M–900M) + `conversa.social`, `conversa.roleplay`,
+`conversa.curiosidade`, `conversa.emocional` (10M–90M cada), mais os controles
+`controle.movimento`, `controle.sentimento`, `controle.entropia`, o roteador e a
+memória/RAG. No piso de 2 GB, 1 órgão de conversa ativo por turno.
 
 ## Estado atual
 

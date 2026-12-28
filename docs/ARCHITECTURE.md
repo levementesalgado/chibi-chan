@@ -9,6 +9,10 @@ composto por modelos pequenos treinados **do zero em português**, cada um com u
 especialidade única, coordenados por um runtime em Rust que também controla um modelo
 Inochi2D (2D) e, futuramente, 3D.
 
+A conversa é **multi-orgãos**: um núcleo de persona/coerência e órgãos especializados
+por função conversacional (social, roleplay, curiosidades, emocional), escolhidos pelo
+roteador turno a turno.
+
 O alvo não é um assistente factual. O alvo é **coerência, personalidade consistente e
 sanidade** em conversa em tempo real.
 
@@ -23,11 +27,12 @@ sanidade** em conversa em tempo real.
 ## 2. Princípios
 
 1. **Tudo do zero, em português.** Pesos, tokenizer e dados de treino.
-2. **Especialidade única por modelo.** O de conversa cuida de persona/coerência; os de
-   controle cuidam cada um de uma função (movimento, sentimento, entropia/autonomia...).
+2. **Especialidade única por modelo.** Os órgãos de conversa cuidam de persona/coerência
+   e de funções conversacionais; os de controle cuidam cada um de uma função (movimento,
+   sentimento, entropia/autonomia...).
 3. **Controle define estado, código traduz.** Modelos de controle não geram texto livre:
    emitem estados estruturados que o runtime Rust traduz para o Inochi e para o
-   condicionamento do modelo de conversa.
+   condicionamento dos órgãos de conversa.
 4. **Personalidade vem de dados, condicionamento e memória**, não de arquitetura.
 5. **Memória em duas faixas:** KV cache curto para o imediato; embeddings + RAG para o
    longo prazo, evitando KV cache penalty.
@@ -61,7 +66,7 @@ referência. O binário é o mesmo; o runtime seleciona os kernels em runtime.
 |---|---|
 | SO Linux mínimo + Inochi2D + margem | 350–500 MB |
 | Runtime Rust (tokenizer, buffers, estado) | 50–100 MB |
-| Modelo de conversa (Q4) | 170–550 MB (300–900M) |
+| Órgão de conversa ativo (Q4) | 170–550 MB no núcleo (100–900M); 6–50 MB nos especializados (10–90M) |
 | Especialistas de controle (10–90M, Q4) | 6–50 MB cada, sob demanda |
 | Modelo de embedding (Q4/Q8) | 15–40 MB |
 | KV cache (janela curta, q8, GQA) | 10–60 MB |
@@ -74,8 +79,8 @@ mais usados.
 ### Metas de latência (preliminares, calibrar no piso)
 
 - Primeiro token de conversa: < 1–2 s para respostas curtas.
-- Geração: meta inicial de 8–15 tok/s para o modelo de conversa de 300–500M Q4 com 4
-  threads; medir e ajustar.
+- Geração: meta inicial de 8–15 tok/s para um órgão de conversa de 300–500M Q4 com 4
+  threads; órgãos de 10–90M devem ser bem mais rápidos. Medir e ajustar.
 - Controles: atualização de estado a 5–10 Hz; interpolação para 30+ fps no Inochi.
 - Roteamento/recuperação de memória: dezenas de milissegundos.
 
@@ -87,7 +92,9 @@ Usuário (texto)
    ▼
 Runtime Rust ──► Roteador (minúsculo)
    │                  │
-   │                  ├─► Modelo de conversa (100–900M)
+   │                  ├─► Órgão de conversa ativo (1 por turno)
+   │                  │       – conversa.nucleo (100–900M; maior)
+   │                  │       – conversa.social / roleplay / curiosidade / emocional (10–90M)
    │                  │       ▲
    │                  │       │ prefixo de persona + estados + memórias recuperadas
    │                  │       │
@@ -99,20 +106,35 @@ Runtime Rust ──► Roteador (minúsculo)
    ├─► Especialistas de controle (10–90M cada) ──► estados (movimento, sentimento, entropia...)
    │                                                   │
    │                                                   ├─► Inochi2D (tradução via código)
-   │                                                   └─► condicionamento do modelo de conversa
+   │                                                   └─► condicionamento do órgão de conversa
    ▼
 Resposta em texto + estados + atualizações de memória
 ```
 
-### 4.1 Modelo de conversa
+Registro legível por máquina dos órgãos: [`../configs/organs.yaml`](../configs/organs.yaml).
+Checklist do que ela tem que fazer: [`CHIBI_CHAN.md`](CHIBI_CHAN.md).
 
-- **Tamanho:** 100M–900M parâmetros totais; família planejada em 100M / 300M / 500M /
-  900M. Sweet spot esperado para o piso: 300–500M.
-- **Treino:** do zero, em português.
+### 4.1 Órgãos de conversa
+
+A conversa é dividida em órgãos independentes, todos treinados do zero em PT, com o mesmo
+tokenizer e a mesma arquitetura base; o roteador ativa **1 por turno** no piso de 2 GB.
+
+| Órgão | Tamanho | Função |
+|---|---|---|
+| `conversa.nucleo` | 100M–900M (família 100M/300M/500M/900M; na Muse até ~100M) | persona, coerência, conversa geral e fallback |
+| `conversa.social` | 10M–90M | bate-papo casual, humor, companhia |
+| `conversa.roleplay` | 10M–90M | anime, roleplay, ficção, entretenimento |
+| `conversa.curiosidade` | 10M–90M | curiosidades, ideias soltas, tópicos leves |
+| `conversa.emocional` | 10M–90M | acolhimento, reações afetivas |
+
+- **Núcleo:** o maior órgão; responde quando nenhum especializado é mais adequado e é a
+  referência de persona. Sweet spot no piso: 300–500M; em GPU pode chegar a 900M.
+- **Especializados:** pequenos, rápidos, mesma persona; escolhidos por modo/função.
+- **Treino:** do zero, em português, separadamente por órgão.
 - **Foco:** coerência, persona estável, conversa, estado de ânimo, entretenimento.
-  Não é fonte de verdade factual.
-- **Sanidade:** não pode entrar em loop de repetição, quebrar persona, degradar em
-  incoerência ou descontrole. Avaliado explicitamente.
+  Não são fonte de verdade factual.
+- **Sanidade:** não podem entrar em loop de repetição, quebrar persona, degradar em
+  incoerência ou descontrole. Avaliado explicitamente em todos.
 - **Arquitetura base (decoder-only transformer moderno):**
   - RMSNorm, SwiGLU, RoPE.
   - GQA com poucos KV heads.
@@ -124,8 +146,8 @@ Resposta em texto + estados + atualizações de memória
 - **Personalidade:** tema/persona definidos mais tarde; entram via tokens especiais de
   persona/estado nos dados e no prompt, dados de diálogo/narrativa/roleplay em PT, e
   consistência medida em eval próprio.
-- **Condicionamento:** recebe um prefixo com persona, estados atuais (humor, energia,
-  entropia...) e memórias RAG recuperadas.
+- **Condicionamento:** todos recebem o mesmo prefixo com persona, estados atuais (humor,
+  energia, entropia...) e memórias RAG recuperadas.
 
 ### 4.2 Especialistas de controle
 
@@ -140,16 +162,16 @@ Resposta em texto + estados + atualizações de memória
 - **Contrato de saída:** estado estruturado (valores discretos/numéricos), nunca texto
   livre longo.
 - **Tradução:** o runtime Rust mapeia cada estado para comandos do Inochi e para
-  tokens/embeddings de condicionamento do modelo de conversa.
-- **Execução:** sob demanda/assíncrona; podem rodar em paralelo ao modelo de conversa.
+  tokens/embeddings de condicionamento dos órgãos de conversa.
+- **Execução:** sob demanda/assíncrona; podem rodar em paralelo ao órgão de conversa.
 
 ### 4.3 Roteador
 
 - Componente minúsculo (classificador leve sobre embeddings do próprio runtime ou
   feature hashing), sem palavra-chave.
-- Decide: qual(is) especialista(s) de controle acionar, se há necessidade de recuperar
-  memória, e se é turno de conversa normal.
-- Top-1 por padrão, para latência e memória.
+- Decide: **qual órgão de conversa** atender o turno, qual(is) especialista(s) de
+  controle acionar e se há necessidade de recuperar memória.
+- Top-1 por padrão (1 órgão de conversa por turno), para latência e memória.
 - Cache para consultas repetidas.
 
 ### 4.4 Memória
@@ -188,8 +210,15 @@ Resposta em texto + estados + atualizações de memória
   ```
 
 - O runtime interpola e despacha para o Inochi (via integração já existente do
-  inochiTracker) e para o prefixo do modelo de conversa.
+  inochiTracker) e para o prefixo do órgão de conversa ativo.
 - Esquemas específicos de cada especialista serão definidos junto com os mesmos.
+
+### 4.7 Registro de órgãos e checklist
+
+- [`../configs/organs.yaml`](../configs/organs.yaml): registro legível por máquina
+  (órgãos de conversa, controles e serviços, com faixa de tamanho, status e contrato).
+- [`CHIBI_CHAN.md`](CHIBI_CHAN.md): o que a chibi-chan é e o checklist do que ela tem
+  que fazer.
 
 ## 5. Runtime de inferência (Rust)
 
@@ -201,8 +230,9 @@ Resposta em texto + estados + atualizações de memória
   sem oversubscription.
 - **Geração:** streaming de tokens, amostragem configurável, KV cache q8, sliding
   window, penalidades anti-loop/repetição.
-- **Módulos:** tokenizer, scheduler de modelos (conversa residente; controles sob
-  demanda/LRU), RAG, estado/controle, ponte Inochi, CLI/servidor local.
+- **Módulos:** tokenizer, scheduler de modelos (órgão de conversa ativo residente,
+  demais órgãos e controles sob demanda/LRU), RAG, estado/controle, ponte Inochi,
+  CLI/servidor local.
 - **Integração Inochi:** aproveitar a experiência do inochiTracker; detalhes de
   protocolo e mapeamento ficam para a implementação.
 - Sem Python em produção.
@@ -214,8 +244,8 @@ Esboço apenas:
 - Tokenizer em PT (SentencePiece/BPE ou similar) com tokens especiais.
 - Dados por especialidade, com pureza de domínio; pipeline de dados sintéticos com
   cuidado contra overfitting, token looping, truncamento e "delimitation slippage".
-- Modelo de conversa: pré-treino do zero em corpus PT de diálogo/narrativa; depois
-  ajuste de persona/condicionamento.
+- Órgãos de conversa: pré-treino do zero, por órgão, em corpus PT de
+  diálogo/narrativa; depois ajuste de persona/condicionamento.
 - Controles: treino do zero em dados de estado rotulados/sintéticos para cada função.
 - Eval: coerência/persona/sanidade (repetição, deriva, loop, toxicidade) + eval por
   especialista de controle + eval de roteamento/RAG.
@@ -229,10 +259,10 @@ resolvem o espaço, mas não tornam 100M+ viável em tempo humano.
 | Modelo | Na T490 | Observação |
 |---|---|---|
 | Controles 1–20M | confortável | treino local para protótipos e especialistas |
-| Conversa ~10–30M (protótipo) | viável em sessões | smoke/poc; medir tok/s e usar checkpointing |
-| Conversa 50M | apertado | micro-batch 1–2 + grad accumulation + checkpointing; dias |
-| Conversa 100M+ | impraticável em tempo humano | RAM cabe com Adafactor/offload, mas CPU é o gargalo |
-| Conversa 300–900M | não viável local | precisa GPU/cloud ou máquina com 32–64 GB+ |
+| Órgão de conversa ~10–30M (protótipo) | viável em sessões | smoke/poc; medir tok/s e usar checkpointing |
+| Órgão de conversa 50M | apertado | micro-batch 1–2 + grad accumulation + checkpointing; dias |
+| Órgão de conversa 100M+ | impraticável em tempo humano | RAM cabe com Adafactor/offload, mas CPU é o gargalo |
+| Órgão de conversa 300–900M | não viável local | precisa GPU/cloud ou máquina com 32–64 GB+ |
 
 Técnicas adotadas no pipeline Python:
 
@@ -277,19 +307,22 @@ RAM. Sem GPU. O AVX-512 dá ganho relevante sobre o piso SSE4, mas o limite de R
 Padrão para a Muse: `--batch-size 2 --grad-accum 8..16 --grad-checkpointing`; medir
 tok/s no primeiro run e ajustar. O gargalo real é compute: mesmo com AVX-512, um modelo
 de ~100M em pretreino completo de bilhões de tokens ainda leva semanas; a estratégia
-continua sendo treinar o modelo de conversa maior em GPU/cloud e usar a Muse para
-protótipos, controles e experimentos de dados.
+continua sendo treinar o núcleo de conversa maior em GPU/cloud e usar a Muse para
+protótipos, órgãos especializados, controles e experimentos de dados.
 
 ## 7. Estrutura do repositório (prevista)
 
 ```
 chibi-chan/
 ├── docs/
-│   └── ARCHITECTURE.md
-├── train/        # Python: tokenizer, dados, treino, exportação de pesos
-├── infer/        # Rust: runtime, kernels SIMD, tokenizer, RAG, ponte Inochi
-├── data/         # corpora, listas, sintéticos (fora do git quando grande)
-└── eval/         # avaliações de persona, sanidade, controles, roteamento
+│   ├── ARCHITECTURE.md   # arquitetura completa
+│   └── CHIBI_CHAN.md     # identidade e checklist do que ela tem que fazer
+├── configs/
+│   └── organs.yaml       # registro dos órgãos (conversa, controles, serviços)
+├── train/                # Python: tokenizer, dados, treino, exportação de pesos
+├── infer/                # Rust: runtime, kernels SIMD, tokenizer, RAG, ponte Inochi
+├── data/                 # corpora, listas, sintéticos (fora do git quando grande)
+└── eval/                 # avaliações de persona, sanidade, controles, roteamento
 ```
 
 ## 8. Plano por degraus
@@ -298,7 +331,7 @@ chibi-chan/
 2. **Tokenizer PT** + definição do formato de pesos/exportação.
 3. **Runtime Rust mínimo:** transformer decoder-only, SSE4, geração de texto de um
    modelo pequeno de teste.
-4. **Modelo de conversa 100M/300M** do zero (protótipo) e eval de coerência/persona.
+4. **Órgãos de conversa 100M/300M** do zero (protótipo) e eval de coerência/persona.
 5. **Controles básicos:** sentimento e movimento em estado discreto + tradução para
    Inochi.
 6. **Memória RAG** com embedding pequeno.
@@ -309,7 +342,8 @@ chibi-chan/
 
 ## 9. Decisões em aberto
 
-- Tamanho final do modelo de conversa (300M? 500M?) após medição no piso.
+- Tamanho final do núcleo de conversa (300M? 500M?) após medição no piso.
+- Lista fechada de órgãos de conversa (a inicial está em `configs/organs.yaml`).
 - Tema/persona e lista fechada de especialistas de controle.
 - Detalhes do esquema de estados de cada controle (movimento, sentimento, entropia).
 - Modelo de embedding concreto (qual pronto pequeno) e formato do store RAG.

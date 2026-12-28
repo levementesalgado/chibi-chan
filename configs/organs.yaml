@@ -1,0 +1,100 @@
+# Registro de órgãos da chibi-chan.
+# Fonte legível por máquina; a explicação em prosa está em docs/CHIBI_CHAN.md.
+# Status: planned | training | ready
+
+meta:
+  project: chibi-chan
+  version: 0
+  language: pt-BR
+  tokenizer: artifacts/tokenizer/tokenizer-16384.json
+  tokenizer_vocab: 16384
+  target_runtime: sse4-2gb
+  training_framework: python
+  inference_runtime: rust
+  hardware_floor_notes: docs/ARCHITECTURE.md#3-hardware-alvo
+
+conversation_organs:
+  - id: conversa.nucleo
+    role: persona, coerencia, conversa geral e fallback
+    size_params: "100M-900M (família 100M/300M/500M/900M; na Muse até ~100M)"
+    status: planned
+    priority: 1
+    inputs: [turno_usuario, historico_recente, persona, estados, memorias_rag]
+    outputs: [texto]
+    notes: maior órgão; responde quando nenhum especializado é mais adequado
+
+  - id: conversa.social
+    role: bate-papo casual, humor, small talk, companhia
+    size_params: "10M-90M"
+    status: planned
+    priority: 2
+    inputs: [turno_usuario, historico_recente, persona, estados, memorias_rag]
+    outputs: [texto]
+    notes: leve e rápido; mantém a persona
+
+  - id: conversa.roleplay
+    role: roleplay, anime, ficção, entretenimento e brincadeira
+    size_params: "10M-90M"
+    status: planned
+    priority: 2
+    inputs: [turno_usuario, historico_recente, persona, estados, memorias_rag]
+    outputs: [texto]
+    notes: temas e persona detalhados depois
+
+  - id: conversa.curiosidade
+    role: curiosidades, ideias soltas, tópicos leves de internet
+    size_params: "10M-90M"
+    status: planned
+    priority: 3
+    inputs: [turno_usuario, historico_recente, persona, estados, memorias_rag]
+    outputs: [texto]
+    notes: não é fonte de verdade factual; foco em conversa e estilo
+
+  - id: conversa.emocional
+    role: acolhimento, reação afetiva, conversa sobre sentimentos
+    size_params: "10M-90M"
+    status: planned
+    priority: 2
+    inputs: [turno_usuario, historico_recente, persona, estados, memorias_rag]
+    outputs: [texto]
+    notes: coerente com o estado emitido por controle.sentimento
+
+control_organs:
+  - id: controle.movimento
+    role: intenção de movimento, gestos, olhar e postura para o Inochi2D
+    size_params: "10M-90M"
+    status: planned
+    outputs: [estado]
+    state_domain: movimento
+    notes: começa com estados discretos; camada elaborada (procedimento/keyframes/IK) no Rust depois
+
+  - id: controle.sentimento
+    role: estado afetivo e expressão facial/emocional
+    size_params: "10M-90M"
+    status: planned
+    outputs: [estado]
+    state_domain: sentimento
+    notes: alimenta o Inochi e condiciona os órgãos de conversa
+
+  - id: controle.entropia
+    role: entropia de ideias aleatórias, iniciativa e autonomia
+    size_params: "10M-90M"
+    status: planned
+    outputs: [estado]
+    state_domain: entropia
+    notes: gera variação/tópicos coerentes com a persona; não é texto livre
+
+services:
+  - id: roteador
+    role: escolher o órgão de conversa ativo, acionar controles e decidir quando recuperar memória
+    size_params: "minúsculo"
+    status: planned
+
+  - id: memoria.embedding
+    role: embeddings + RAG de longo prazo
+    size_params: "20M-50M (modelo pronto pequeno; fine-tune depois se preciso)"
+    status: planned
+
+  - id: runtime.inferencia
+    role: runtime Rust (kernels SSE4+, tokenizer, KV cache, scheduler, ponte Inochi)
+    status: planned
